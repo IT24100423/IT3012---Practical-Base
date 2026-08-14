@@ -1,6 +1,8 @@
 """Agents used by the grid-hunt simulations."""
 
 import random
+from collections import deque
+import heapq
 
 
 class GreedyGridAgent:
@@ -104,3 +106,257 @@ class ModelBasedAgent:
         self.last_position = position
         self.last_action = action
         return action
+
+
+
+class SearchAgent:
+    """Goal-based agent using BFS, DFS, or UCS."""
+
+    _MOVE = {
+        "Up": (0, 1),
+        "Down": (0, -1),
+        "Left": (-1, 0),
+        "Right": (1, 0)
+    }
+
+    def __init__(self):
+        self.plan = []
+        self.active_algo = "DFS"
+
+    def _get_neighbors(self, state, grid_size, walls):
+        x, y = state
+        width, height = grid_size
+
+        neighbors = []
+
+        for action, (dx, dy) in self._MOVE.items():
+            new_x = x + dx
+            new_y = y + dy
+            new_state = (new_x, new_y)
+
+            if not (0 <= new_x < width and 0 <= new_y < height):
+                continue
+
+            if new_state in walls:
+                continue
+
+            neighbors.append((new_state, action))
+
+        return neighbors
+
+    def _reconstruct_path(self, parent, action_taken, goal):
+        actions = []
+        current = goal
+
+        while parent[current] is not None:
+            actions.append(action_taken[current])
+            current = parent[current]
+
+        actions.reverse()
+        return actions
+
+    def bfs_search(self, start, goals, grid_size, walls):
+        queue = deque([start])
+
+        reached = {start}
+
+        parent = {start: None}
+        action_taken = {}
+
+        while queue:
+            current = queue.popleft()
+
+            if current in goals:
+                return self._reconstruct_path(
+                    parent,
+                    action_taken,
+                    current
+                )
+
+            for next_state, action in self._get_neighbors(
+                current,
+                grid_size,
+                walls
+            ):
+                if next_state not in reached:
+                    reached.add(next_state)
+
+                    parent[next_state] = current
+                    action_taken[next_state] = action
+
+                    queue.append(next_state)
+
+        return []
+
+    def dfs_search(self, start, goals, grid_size, walls):
+        stack = [start]
+
+        reached = {start}
+
+        parent = {start: None}
+        action_taken = {}
+
+        while stack:
+            current = stack.pop()
+
+            if current in goals:
+                return self._reconstruct_path(
+                    parent,
+                    action_taken,
+                    current
+                )
+
+            neighbors = self._get_neighbors(
+                current,
+                grid_size,
+                walls
+            )
+
+            for next_state, action in reversed(neighbors):
+                if next_state not in reached:
+                    reached.add(next_state)
+
+                    parent[next_state] = current
+                    action_taken[next_state] = action
+
+                    stack.append(next_state)
+
+        return []
+
+    def ucs_search(self, start, goals, grid_size, walls):
+        frontier = []
+
+        counter = 0
+
+        heapq.heappush(
+            frontier,
+            (0, counter, start)
+        )
+
+        reached = {start}
+
+        parent = {start: None}
+        action_taken = {}
+
+        while frontier:
+            cost, _, current = heapq.heappop(frontier)
+
+            if current in goals:
+                return self._reconstruct_path(
+                    parent,
+                    action_taken,
+                    current
+                )
+
+            for next_state, action in self._get_neighbors(
+                current,
+                grid_size,
+                walls
+            ):
+                if next_state not in reached:
+                    reached.add(next_state)
+
+                    parent[next_state] = current
+                    action_taken[next_state] = action
+
+                    counter += 1
+                    new_cost = cost + 1
+
+                    heapq.heappush(
+                        frontier,
+                        (new_cost, counter, next_state)
+                    )
+
+        return []
+
+    def _find_closest_food(self, start, food_positions):
+        if not food_positions:
+            return None
+
+        return min(
+            food_positions,
+            key=lambda food:
+                abs(food[0] - start[0]) +
+                abs(food[1] - start[1])
+        )
+
+    def sense_and_act(self, percept):
+
+        # Food is already here.
+        if percept.get("food_here"):
+            self.plan = []
+            return "Stay"
+
+        # Execute existing plan one action at a time.
+        if self.plan:
+            return self.plan.pop(0)
+
+        position_value = percept.get("agent_pos")
+
+        if position_value is None:
+            return "Stay"
+
+        start = tuple(position_value)
+
+        grid_size = percept.get("grid_size")
+
+        walls = set(
+            tuple(wall)
+            for wall in percept.get("walls", [])
+        )
+
+        all_food = set(
+            tuple(food)
+            for food in percept.get("all_food", [])
+        )
+
+        if grid_size is None or not all_food:
+            return "Stay"
+
+        # Find closest food.
+        closest_food = self._find_closest_food(
+            start,
+            all_food
+        )
+
+        if closest_food is None:
+            return "Stay"
+
+        # Select search algorithm.
+        if self.active_algo == "BFS":
+
+            self.plan = self.bfs_search(
+                start,
+                {closest_food},
+                grid_size,
+                walls
+            )
+
+        elif self.active_algo == "DFS":
+
+            self.plan = self.dfs_search(
+                start,
+                {closest_food},
+                grid_size,
+                walls
+            )
+
+        elif self.active_algo == "UCS":
+
+            self.plan = self.ucs_search(
+                start,
+                {closest_food},
+                grid_size,
+                walls
+            )
+
+        else:
+            raise ValueError(
+                "active_algo must be BFS, DFS, or UCS"
+            )
+
+        # Take the first action.
+        if self.plan:
+            return self.plan.pop(0)
+
+        return "Stay"
